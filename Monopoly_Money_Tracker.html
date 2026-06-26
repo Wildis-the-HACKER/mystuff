@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Monopoly Money Tracker</title>
+  <style>
+    :root {
+      --primary: #007bff;
+      --primary-dark: #0056b3;
+      --danger: #dc3545;
+      --overlay: rgba(200,200,200,0.7);
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f4f4;
+      margin: 20px;
+      color: #222;
+    }
+    h1 {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    .section {
+      max-width: 1000px;
+      margin: 0 auto 20px auto;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      padding: 16px;
+    }
+
+    /* Setup form */
+    .setup-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+    .setup-grid .full {
+      grid-column: 1 / -1;
+    }
+    label {
+      font-weight: bold;
+      display: block;
+      margin-bottom: 6px;
+    }
+    input[type="number"], input[type="text"], select {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      background: #fafafa;
+    }
+    .btn {
+      border: none;
+      border-radius: 6px;
+      padding: 10px 14px;
+      color: #fff;
+      background: var(--primary);
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--primary-dark); }
+    .btn-danger { background: var(--danger); }
+    .btn-secondary {
+      background: #6c757d;
+    }
+    .btn-secondary:hover {
+      background: #535b62;
+    }
+
+    /* Controls and players */
+    .controls {
+      text-align: center;
+    }
+    .turn {
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+    .players-container {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    .player {
+      position: relative;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 12px;
+      background: #fff;
+      width: 260px;
+      text-align: center;
+    }
+    .player h3 {
+      margin: 0 0 8px 0;
+    }
+    .history {
+      max-height: 160px;
+      overflow-y: auto;
+      border-top: 1px solid #ddd;
+      margin-top: 10px;
+      padding-top: 6px;
+      font-size: 0.92em;
+      text-align: left;
+    }
+    .bankrupt-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--overlay);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: 24px;
+      font-weight: bold;
+      color: #b10000;
+      border-radius: 8px;
+      pointer-events: none;
+    }
+
+    /* Debt message */
+    #debtMessage {
+      text-align: center;
+      font-weight: bold;
+      color: darkred;
+      margin-top: 12px;
+      min-height: 24px;
+    }
+
+    /* Modal */
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.5);
+      justify-content: center;
+      align-items: center;
+      padding: 10px;
+    }
+    .modal-content {
+      background: #fff;
+      padding: 16px;
+      border-radius: 10px;
+      width: 340px;
+      max-width: 95vw;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    }
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 10px;
+    }
+    .help-text {
+      font-size: 0.9em;
+      color: #555;
+    }
+    .error-text {
+      color: #b10000;
+      font-size: 0.9em;
+      min-height: 1em;
+    }
+
+    /* Small toast */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #222;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 6px;
+      display: none;
+      font-size: 0.95em;
+    }
+  </style>
+</head>
+<body>
+  <h1>Monopoly Money Tracker</h1>
+
+  <!-- Setup Section -->
+  <div id="setupSection" class="section">
+    <div class="setup-grid">
+      <div class="full">
+        <label for="numPlayers"><strong>Number of players:</strong></label>
+        <input type="number" id="numPlayers" min="1" placeholder="e.g., 4" />
+      </div>
+      <div class="full">
+        <button class="btn" id="createPlayersBtn">Create player fields</button>
+      </div>
+      <div class="full" id="playerFields"></div>
+      <div>
+        <label for="firstPlayer"><strong>First player:</strong></label>
+        <select id="firstPlayer"></select>
+      </div>
+      <div style="align-self: end; text-align: right;">
+        <button class="btn" id="startGameBtn">Start game</button>
+      </div>
+      <div class="full error-text" id="setupError"></div>
+      <div class="full help-text">
+        Each player starts with $1500.
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls Section -->
+  <div id="controlsSection" class="section" style="display:none;">
+    <div class="controls">
+      <div class="turn" id="turnInfo"></div>
+      <button class="btn" id="nextTurnBtn">Next turn</button>
+      <button class="btn btn-secondary" id="openTransferBtn">Transfer money</button>
+    </div>
+    <div class="players-container" id="playersContainer"></div>
+    <div id="debtMessage"></div>
+  </div>
+
+  <!-- Transfer Modal -->
+  <div id="transferModal" class="modal" aria-hidden="true">
+    <div class="modal-content">
+      <h3>Transfer money</h3>
+      <label><strong>Payer:</strong></label>
+      <select id="payerSelect"></select>
+      <label><strong>Receiver:</strong></label>
+      <select id="receiverSelect"></select>
+      <label><strong>Amount:</strong></label>
+      <input type="number" id="transferAmount" min="1" placeholder="Enter amount" />
+      <div class="error-text" id="transferError"></div>
+      <div class="modal-actions">
+        <button class="btn" id="confirmTransferBtn">Confirm</button>
+        <button class="btn btn-secondary" id="cancelTransferBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bankruptcy Modal -->
+  <div id="bankruptcyModal" class="modal" aria-hidden="true">
+    <div class="modal-content">
+      <h3>Confirm bankruptcy</h3>
+      <p class="help-text">Type exactly: <strong>Declare Bankruptcy</strong></p>
+      <input type="text" id="bankruptcyInput" placeholder='Type "Declare Bankruptcy"' />
+      <div class="error-text" id="bankruptcyError"></div>
+      <div class="modal-actions">
+        <button class="btn btn-danger" id="confirmBankruptcyBtn">Confirm</button>
+        <button class="btn btn-secondary" id="cancelBankruptcyBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"></div>
+
+  <script>
+    // Game state
+    let players = []; // Includes Bank at index 0
+    let currentTurn = 0; // Index in players
+    let bankruptcyIndex = null; // Index of player attempting bankruptcy
+
+    // Elements
+    const setupSection = document.getElementById('setupSection');
+    const controlsSection = document.getElementById('controlsSection');
+    const playerFieldsContainer = document.getElementById('playerFields');
+    const numPlayersInput = document.getElementById('numPlayers');
+    const firstPlayerSelect = document.getElementById('firstPlayer');
+    const setupError = document.getElementById('setupError');
+
+    const turnInfo = document.getElementById('turnInfo');
+    const playersContainer = document.getElementById('playersContainer');
+    const debtMessage = document.getElementById('debtMessage');
+
+    const transferModal = document.getElementById('transferModal');
+    const payerSelect = document.getElementById('payerSelect');
+    const receiverSelect = document.getElementById('receiverSelect');
+    const transferAmount = document.getElementById('transferAmount');
+    const transferError = document.getElementById('transferError');
+
+    const bankruptcyModal = document.getElementById('bankruptcyModal');
+    const bankruptcyInput = document.getElementById('bankruptcyInput');
+    const bankruptcyError = document.getElementById('bankruptcyError');
+
+    const toast = document.getElementById('toast');
+
+    // Utility: Toast
+    function showToast(msg, ms = 1800) {
+      toast.textContent = msg;
+      toast.style.display = 'block';
+      setTimeout(() => { toast.style.display = 'none'; }, ms);
+    }
+
+    // Setup: create player name fields
+    document.getElementById('createPlayersBtn').addEventListener('click', () => {
+      setupError.textContent = '';
+      const n = parseInt(numPlayersInput.value);
+      if (isNaN(n) || n < 1) {
+        setupError.textContent = 'Enter a valid number of players (at least 1).';
+        return;
+      }
+      playerFieldsContainer.innerHTML = '';
+      const nameList = [];
+      for (let i = 1; i <= n; i++) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'full';
+        const label = document.createElement('label');
+        label.innerHTML = '<strong>Player ' + i + ' name:</strong>';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.placeholder = 'Player ' + i;
+        inp.dataset.index = i; // store player index (excluding bank)
+        wrapper.appendChild(label);
+        wrapper.appendChild(inp);
+        playerFieldsContainer.appendChild(wrapper);
+        nameList.push('Player ' + i);
+      }
+      // Populate first player dropdown
+      firstPlayerSelect.innerHTML = '';
+      nameList.forEach((name, idx) => {
+        const opt = document.createElement('option');
+        opt.value = idx + 1; // players array index (Bank at 0)
+        opt.text = name;
+        firstPlayerSelect.appendChild(opt);
+      });
+    });
+
+    // Start game
+    document.getElementById('startGameBtn').addEventListener('click', () => {
+      setupError.textContent = '';
+      const n = parseInt(numPlayersInput.value);
+      if (isNaN(n) || n < 1) {
+        setupError.textContent = 'Enter a valid number of players (at least 1).';
+        return;
+      }
+      // Create players array with Bank
+      players = [];
+      players.push({ name: 'Bank', balance: 1000000, history: ['Starting balance: $1000000'], bankrupt: false, isBank: true });
+      // Gather names (default if blank)
+      const inputs = playerFieldsContainer.querySelectorAll('input[type="text"]');
+      for (let i = 1; i <= n; i++) {
+        const inp = Array.from(inputs).find(el => parseInt(el.dataset.index) === i);
+        let name = inp && inp.value.trim() ? inp.value.trim() : ('Player ' + i);
+        players.push({ name, balance: 1500, history: ['Starting balance: $1500'], bankrupt: false, isBank: false });
+      }
+      // First player selection
+      const firstIdx = parseInt(firstPlayerSelect.value);
+      currentTurn = isNaN(firstIdx) ? 1 : firstIdx;
+
+      setupSection.style.display = 'none';
+      controlsSection.style.display = 'block';
+      renderPlayers();
+      updateTurnInfo();
+      updateDebtMessage();
+    });
+
+    // Render players (excluding Bank)
+    function renderPlayers() {
+      playersContainer.innerHTML = '';
+      players.forEach((p, i) => {
+        if (p.isBank) return; // Bank not shown
+        const card = document.createElement('div');
+        card.className = 'player';
+        card.innerHTML = `
+          <h3>${escapeHTML(p.name)}</h3>
+          <button class="btn btn-danger" ${p.bankrupt ? 'disabled' : ''} data-index="${i}">Declare bankruptcy</button>
+          <div class="history">${p.history.slice().reverse().map(h => `<div>${escapeHTML(h)}</div>`).join('')}</div>
+        `;
+        // Overlay if bankrupt
+        if (p.bankrupt) {
+          const overlay = document.createElement('div');
+          overlay.className = 'bankrupt-overlay';
+          overlay.textContent = 'Bankrupt';
+          card.appendChild(overlay);
+        }
+        playersContainer.appendChild(card);
+      });
+
+      // Attach bankruptcy handlers
+      playersContainer.querySelectorAll('button.btn.btn-danger').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const idx = parseInt(e.currentTarget.dataset.index);
+          tryBankruptcy(idx);
+        });
+      });
+    }
+
+    function updateTurnInfo() {
+      // Skip Bank and bankrupt
+      if (players[currentTurn].isBank || players[currentTurn].bankrupt) {
+        nextTurn(); // auto-correct
+        return;
+      }
+      turnInfo.textContent = 'Current turn: ' + players[currentTurn].name;
+    }
+
+    // Next turn
+    document.getElementById('nextTurnBtn').addEventListener('click', nextTurn);
+    function nextTurn() {
+      let attempts = 0;
+      do {
+        currentTurn = (currentTurn + 1) % players.length;
+        attempts++;
+        if (attempts > players.length + 2) break; // safety
+      } while (players[currentTurn].bankrupt || players[currentTurn].isBank);
+      turnInfo.textContent = 'Current turn: ' + players[currentTurn].name;
+    }
+
+    // Transfer modal open
+    document.getElementById('openTransferBtn').addEventListener('click', () => {
+      populateTransferSelects();
+      transferAmount.value = '';
+      transferError.textContent = '';
+      openModal(transferModal);
+    });
+
+    function populateTransferSelects() {
+      payerSelect.innerHTML = '';
+      receiverSelect.innerHTML = '';
+      players.forEach((p, i) => {
+        if (!p.bankrupt) {
+          const opt1 = document.createElement('option');
+          opt1.value = i;
+          opt1.text = p.name;
+          payerSelect.appendChild(opt1);
+
+          const opt2 = document.createElement('option');
+          opt2.value = i;
+          opt2.text = p.name;
+          receiverSelect.appendChild(opt2);
+        }
+      });
+    }
+
+    // Transfer confirm/cancel
+    document.getElementById('confirmTransferBtn').addEventListener('click', () => {
+      const payerIdx = parseInt(payerSelect.value);
+      const receiverIdx = parseInt(receiverSelect.value);
+      const amount = parseInt(transferAmount.value);
+
+      transferError.textContent = '';
+
+      if (isNaN(amount) || amount <= 0) {
+        transferError.textContent = 'Amount must be a positive number.';
+        return;
+      }
+      if (payerIdx === receiverIdx) {
+        transferError.textContent = 'Payer and receiver must be different.';
+        return;
+      }
+      const payer = players[payerIdx];
+      const receiver = players[receiverIdx];
+      if (payer.bankrupt || receiver.bankrupt) {
+        transferError.textContent = 'Bankrupt players cannot pay or receive.';
+        return;
+      }
+
+      payer.balance -= amount;
+      payer.history.push(`Paid $${amount} to ${receiver.name}`);
+      receiver.balance += amount;
+      receiver.history.push(`Received $${amount} from ${payer.name}`);
+
+      closeModal(transferModal);
+      renderPlayers();
+      updateDebtMessage();
+    });
+    document.getElementById('cancelTransferBtn').addEventListener('click', () => closeModal(transferModal));
+
+    // Bankruptcy flow
+    function tryBankruptcy(index) {
+      const p = players[index];
+      if (p.isBank) return; // Bank cannot go bankrupt
+      if (p.bankrupt) {
+        showToast(p.name + ' has already declared bankruptcy.');
+        return;
+      }
+      bankruptcyIndex = index;
+      bankruptcyInput.value = '';
+      bankruptcyError.textContent = '';
+      openModal(bankruptcyModal);
+      showToast('Confirm bankruptcy by typing the exact phrase.');
+    }
+
+    document.getElementById('confirmBankruptcyBtn').addEventListener('click', () => {
+      const phrase = bankruptcyInput.value.trim();
+      if (phrase !== 'Declare Bankruptcy') {
+        bankruptcyError.textContent = 'Phrase does not match. Try again.';
+        return;
+      }
+      if (bankruptcyIndex === null) return;
+      const p = players[bankruptcyIndex];
+      if (p.bankrupt) {
+        closeModal(bankruptcyModal);
+        return;
+      }
+      p.bankrupt = true;
+      p.history.push('Declared Bankruptcy');
+      closeModal(bankruptcyModal);
+      renderPlayers();
+      updateTurnInfo();
+      updateDebtMessage();
+      showToast(p.name + ' is now bankrupt.');
+    });
+
+    document.getElementById('cancelBankruptcyBtn').addEventListener('click', () => closeModal(bankruptcyModal));
+
+    // Debt message
+    function updateDebtMessage() {
+      const debtors = players.filter(p => !p.isBank && !p.bankrupt && p.balance < 1).map(p => p.name);
+      if (debtors.length === 0) {
+        debtMessage.textContent = '';
+        return;
+      }
+      debtMessage.textContent = debtors.map(n => `${n} is in debt! Must raise money or declare bankruptcy!`).join('  ');
+    }
+
+    // Modal helpers
+    function openModal(el) {
+      el.style.display = 'flex';
+      el.setAttribute('aria-hidden', 'false');
+    }
+    function closeModal(el) {
+      el.style.display = 'none';
+      el.setAttribute('aria-hidden', 'true');
+    }
+
+    // Escape HTML for safety in history rendering
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    // Click outside to close modals (optional)
+    [transferModal, bankruptcyModal].forEach(modal => {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal(modal);
+      });
+    });
+  </script>
+</body>
+</html>

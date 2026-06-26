@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Battleship AI Showdown</title>
+    <style>
+        body { background: #1a1a1a; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; }
+        .game-container { display: flex; gap: 40px; margin-top: 20px; }
+        .board-container { text-align: center; }
+        .grid { 
+            display: grid; 
+            grid-template-columns: repeat(10, 30px); 
+            grid-template-rows: repeat(10, 30px); 
+            gap: 2px; 
+            background: #333; 
+            padding: 5px;
+            border: 2px solid #555;
+        }
+        .cell { 
+            width: 30px; height: 30px; background: #2a2a40; 
+            display: flex; align-items: center; justify-content: center;
+            position: relative;
+        }
+        .ship { background: #444; border-radius: 4px; }
+        .hit::after { content: ''; width: 12px; height: 12px; background: #ff4444; border-radius: 50%; }
+        .miss::after { content: ''; width: 10px; height: 10px; background: #ffffff; border-radius: 50%; opacity: 0.6; }
+        .sunken { background: #111 !important; }
+        .sunken-line { position: absolute; background: rgba(255, 0, 0, 0.5); z-index: 10; }
+        .h-line { height: 4px; width: 100%; top: 50%; transform: translateY(-50%); }
+        .v-line { width: 4px; height: 100%; left: 50%; transform: translateX(-50%); }
+        
+        #status { font-size: 24px; margin: 20px; color: #00d4ff; height: 30px; }
+        .turn-indicator { border-color: #00d4ff !important; box-shadow: 0 0 15px #00d4ff; }
+    </style>
+</head>
+<body>
+
+    <div id="status">Initializing AI Battle...</div>
+
+    <div class="game-container">
+        <div class="board-container">
+            <h3>Fleet 1</h3>
+            <div id="grid0" class="grid"></div>
+        </div>
+        <div class="board-container">
+            <h3>Fleet 2</h3>
+            <div id="grid1" class="grid"></div>
+        </div>
+    </div>
+
+<script>
+const GRID_SIZE = 10;
+const SHIP_SIZES = [5, 4, 3, 3, 2, 3]; // 5 ships + 1 plane (3)
+const BOARDS = [document.getElementById('grid0'), document.getElementById('grid1')];
+
+let gameState = {
+    players: [],
+    turn: 0,
+    gameOver: false
+};
+
+class Player {
+    constructor(id) {
+        this.id = id;
+        this.board = Array(GRID_SIZE * GRID_SIZE).fill(0); // 0: empty, 1: ship
+        this.shots = Array(GRID_SIZE * GRID_SIZE).fill(null); // 'hit', 'miss'
+        this.ships = []; // Objects tracking ship health/pos
+        this.mode = 'probability'; // or 'destroy'
+        this.targetQueue = [];
+        this.placeShips();
+        this.renderBoard();
+        this.lockDirection = null;   // 'horizontal' or 'vertical'
+   	    this.lockOrigin = null;      // index of first hit
+		this.lockSecond = null;      // index of second hit
+    }
+
+    placeShips() {
+        SHIP_SIZES.forEach(size => {
+            let placed = false;
+            while (!placed) {
+                const isVert = Math.random() > 0.5;
+                const r = Math.floor(Math.random() * GRID_SIZE);
+                const c = Math.floor(Math.random() * GRID_SIZE);
+                
+                if (this.canPlace(r, c, size, isVert)) {
+                    const coords = [];
+                    for (let i = 0; i < size; i++) {
+                        const idx = isVert ? (r + i) * GRID_SIZE + c : r * GRID_SIZE + (c + i);
+                        this.board[idx] = 1;
+                        coords.push(idx);
+                    }
+                    this.ships.push({ coords, hits: 0, sunk: false, vertical: isVert });
+                    placed = true;
+                }
+            }
+        });
+    }
+
+    canPlace(r, c, size, isVert) {
+        for (let i = 0; i < size; i++) {
+            const currR = isVert ? r + i : r;
+            const currC = isVert ? c : c + i;
+            if (currR >= GRID_SIZE || currC >= GRID_SIZE) return false;
+            
+            // House Rule: Check neighbors (excluding corners)
+            for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                    if (Math.abs(dr) === 1 && Math.abs(dc) === 1) continue; // Skip corners
+                    const nr = currR + dr, nc = currC + dc;
+                    if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+                        if (this.board[nr * GRID_SIZE + nc] === 1) return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    renderBoard() {
+        const gridEl = BOARDS[this.id];
+        gridEl.innerHTML = '';
+        for (let i = 0; i < 100; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            if (this.board[i] === 1) cell.classList.add('ship');
+            cell.id = `p${this.id}-c${i}`;
+            gridEl.appendChild(cell);
+        }
+    }
+}
+
+function calculateProbability(shootingPlayer, targetPlayer) {
+    const weights = Array(100).fill(0);
+    const activeShipSizes = targetPlayer.ships.filter(s => !s.sunk).map(s => s.coords.length);
+
+    activeShipSizes.forEach(size => {
+        for (let i = 0; i < 100; i++) {
+            // Horizontal check
+            if (canFit(i, size, false, shootingPlayer.shots)) {
+                for (let j = 0; j < size; j++) weights[i + j]++;
+            }
+            // Vertical check
+            if (canFit(i, size, true, shootingPlayer.shots)) {
+                for (let j = 0; j < size; j++) weights[i + j * 10]++;
+            }
+        }
+    });
+
+    // Checkerboard constraint: only firing at "dark" squares (sum of r+c is odd)
+    // and apply randomness to break ties
+    return weights.map((w, idx) => {
+        const r = Math.floor(idx / 10), c = idx % 10;
+        if (shootingPlayer.shots[idx] !== null) return -1;
+        let score = w;
+        if ((r + c) % 2 !== 1) score *= 0.1; // Strategy: focus on checkerboard
+        return score + Math.random() * 0.1;
+    });
+}
+
+function canFit(idx, size, isVert, shots) {
+    const r = Math.floor(idx / 10), c = idx % 10;
+    for (let i = 0; i < size; i++) {
+        const currR = isVert ? r + i : r;
+        const currC = isVert ? c : c + i;
+        const currIdx = currR * 10 + currC;
+        if (currR >= 10 || currC >= 10 || shots[currIdx] === 'miss' || shots[currIdx] === 'sunk') return false;
+    }
+    return true;
+}
+
+function fireShot() {
+    if (gameState.gameOver) return;
+
+    const attacker = gameState.players[gameState.turn];
+    const defender = gameState.players[1 - gameState.turn];
+    let targetIdx;
+
+   if (attacker.mode === 'destroy') {
+
+    // If direction is locked, shoot only along that line
+    if (attacker.lockDirection) {
+        const base = attacker.lockOrigin;
+        const second = attacker.lockSecond;
+
+        const r = Math.floor(base / 10), c = base % 10;
+        const r2 = Math.floor(second / 10), c2 = second % 10;
+
+        let forward, backward;
+
+        if (attacker.lockDirection === 'horizontal') {
+            const dir = c2 > c ? 1 : -1;
+            forward = r * 10 + (c2 + dir);
+            backward = r * 10 + (c - dir);
+        } else {
+            const dir = r2 > r ? 1 : -1;
+            forward = (r2 + dir) * 10 + c;
+            backward = (r - dir) * 10 + c;
+        }
+
+        const candidates = [forward, backward].filter(idx =>
+            idx >= 0 &&
+            idx < 100 &&
+            attacker.shots[idx] === null
+        );
+
+        if (candidates.length > 0) {
+            targetIdx = candidates[0];
+        } else if (attacker.targetQueue.length > 0) {
+            targetIdx = attacker.targetQueue.shift();
+        } else {
+            attacker.mode = 'probability';
+            attacker.lockDirection = null;
+            attacker.lockOrigin = null;
+            attacker.lockSecond = null;
+            const probs = calculateProbability(attacker, defender);
+            targetIdx = probs.indexOf(Math.max(...probs));
+        }
+
+    } else if (attacker.targetQueue.length > 0) {
+        targetIdx = attacker.targetQueue.shift();
+    } else {
+        attacker.mode = 'probability';
+        const probs = calculateProbability(attacker, defender);
+        targetIdx = probs.indexOf(Math.max(...probs));
+    }
+
+} else {
+        attacker.mode = 'probability';
+        const probs = calculateProbability(attacker, defender);
+        targetIdx = probs.indexOf(Math.max(...probs));
+    }
+
+    // Process Shot
+    const cellEl = document.getElementById(`p${defender.id}-c${targetIdx}`);
+    if (defender.board[targetIdx] === 1) {
+        attacker.shots[targetIdx] = 'hit';
+        cellEl.classList.add('hit');
+        attacker.mode = 'destroy';
+        // Direction detection: if we have 2 adjacent hits, lock direction
+if (!attacker.lockDirection) {
+    const hitIndices = attacker.shots
+        .map((v, i) => v === 'hit' ? i : null)
+        .filter(v => v !== null);
+
+    if (hitIndices.length >= 2) {
+        const last = hitIndices[hitIndices.length - 1];
+        const prev = hitIndices[hitIndices.length - 2];
+
+        const r1 = Math.floor(prev / 10), c1 = prev % 10;
+        const r2 = Math.floor(last / 10), c2 = last % 10;
+
+        if (r1 === r2 && Math.abs(c1 - c2) === 1) {
+            attacker.lockDirection = 'horizontal';
+            attacker.lockOrigin = prev;
+            attacker.lockSecond = last;
+        }
+        if (c1 === c2 && Math.abs(r1 - r2) === 1) {
+            attacker.lockDirection = 'vertical';
+            attacker.lockOrigin = prev;
+            attacker.lockSecond = last;
+        }
+    }
+}
+        // Add neighbors to queue (checkerboard logic: even in destroy mode, we fire at all neighbors)
+        const r = Math.floor(targetIdx / 10), c = targetIdx % 10;
+        [[0,1],[0,-1],[1,0],[-1,0]].forEach(([dr, dc]) => {
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < 10 && nc >= 0 && nc < 10) {
+                const nIdx = nr * 10 + nc;
+                if (attacker.shots[nIdx] === null && !attacker.targetQueue.includes(nIdx)) {
+                    attacker.targetQueue.push(nIdx);
+                }
+            }
+        });
+
+        // Check if ship sunk
+        const ship = defender.ships.find(s => s.coords.includes(targetIdx));
+        ship.hits++;
+        if (ship.hits === ship.coords.length) {
+            ship.sunk = true;
+          attacker.lockDirection = null;
+		  attacker.lockOrigin = null;
+		  attacker.lockSecond = null;
+           ship.coords.forEach(idx => {
+    if (attacker.shots[idx] === null) {
+        attacker.shots[idx] = 'hit'; // Ensure hit is registered
+    }
+    attacker.shots[idx] = 'sunk';
+    const el = document.getElementById(`p${defender.id}-c${idx}`);
+    el.classList.add('sunken');
+    el.classList.add('hit'); // Reapply hit mark visually
+                // Draw line
+                const line = document.createElement('div');
+                line.className = `sunken-line ${ship.vertical ? 'v-line' : 'h-line'}`;
+                el.appendChild(line);
+
+                // House Rule: Auto-eliminate neighbors (not corners)
+                const sr = Math.floor(idx / 10), sc = idx % 10;
+                [[0,1],[0,-1],[1,0],[-1,0]].forEach(([dr, dc]) => {
+                    const nr = sr + dr, nc = sc + dc;
+                    if (nr >= 0 && nr < 10 && nc >= 0 && nc < 10) {
+                        const nIdx = nr * 10 + nc;
+                        if (attacker.shots[nIdx] === null && defender.board[nIdx] === 0) {
+                            attacker.shots[nIdx] = 'miss'; // Invisible eliminate
+                        }
+                    }
+                });
+            });
+            attacker.targetQueue = attacker.targetQueue.filter(idx => attacker.shots[idx] === null);
+          attacker.lockDirection = null;
+attacker.lockOrigin = null;
+attacker.lockSecond = null;
+            if (attacker.targetQueue.length === 0) attacker.mode = 'probability';
+        }
+    } else {
+        attacker.shots[targetIdx] = 'miss';
+        cellEl.classList.add('miss');
+    }
+
+    // Check Win
+    if (defender.ships.every(s => s.sunk)) {
+        gameState.gameOver = true;
+        document.getElementById('status').innerText = `Fleet ${attacker.id === 0 ? '1' : '2'} Wins!`;
+        setTimeout(initGame, 3000);
+        return;
+    }
+
+    // Next Turn
+    gameState.turn = 1 - gameState.turn;
+    BOARDS[0].classList.toggle('turn-indicator', gameState.turn === 1);
+    BOARDS[1].classList.toggle('turn-indicator', gameState.turn === 0);
+    
+    setTimeout(fireShot, 500);
+}
+
+function initGame() {
+    gameState.gameOver = false;
+    gameState.turn = 0;
+    gameState.players = [new Player(0), new Player(1)];
+    document.getElementById('status').innerText = "AI Battle in Progress...";
+    fireShot();
+}
+
+initGame();
+</script>
+</body>
+</html>
